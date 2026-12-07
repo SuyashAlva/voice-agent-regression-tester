@@ -1,0 +1,23 @@
+[project]
+name = "vat"
+version = "0.1.0"
+description = "Unit tests for voice agents: simulated Indian callers, scored calls, regression gates."
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2", "typer", "pyyaml", "jinja2", "httpx", "numpy", "websockets>=12"]
+
+[project.optional-dependencies]
+audio = ["faster-whisper"]
+dev = ["pytest"]
+
+[project.scripts]
+vat = "vat.cli:app"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["vat"]
+
+[tool.setuptools.package-data]
+vat = ["report.html"]

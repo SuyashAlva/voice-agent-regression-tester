@@ -1,0 +1,23 @@
+# Copy to .github/workflows/ in the repo that holds your agent config.
+# Fails the PR when a prompt change drops a scenario's pass rate past the threshold.
+name: voice-agent-regression
+on:
+  pull_request:
+    paths: ["agents/**", "scenarios/**"]
+jobs:
+  vat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install "vat @ git+https://github.com/<you>/voice-agent-regression-tester"
+      - name: Run the suite against the baseline
+        env:
+          VAT_BASE_URL: https://api.groq.com/openai/v1   # any OpenAI-compatible endpoint
+          VAT_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          VAT_MODEL: llama-3.3-70b-versatile              # check the provider's current model list
+        run: vat run scenarios/ --agent agents/delivery_agent.json --runs 3 --baseline baseline.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: vat-report, path: .vat/runs/}

@@ -1,0 +1,15 @@
+diff --git a/bolna/output_handlers/default.py b/bolna/output_handlers/default.py
+index ccfd391..5e03a9d 100644
+--- a/bolna/output_handlers/default.py
++++ b/bolna/output_handlers/default.py
+@@ -66,6 +66,10 @@ class DefaultOutputHandler:
+     def process_in_chunks(self, yield_chunks=False):
+         return self.is_chunking_supported and yield_chunks
+ 
++    async def set_stream_sid(self, stream_id):
++        # a web call has no carrier stream id, but the welcome path hands one to every output handler
++        self.stream_sid = stream_id
++
+     def get_provider(self):
+         return self.io_provider
+ 

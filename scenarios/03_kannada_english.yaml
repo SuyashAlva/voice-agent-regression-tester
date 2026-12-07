@@ -1,0 +1,7 @@
+name: kannada_english
+persona: {name: Kavya, language: "Kannada-English mix (e.g. 'nanna order Thursday ge beku')", mood: friendly, voice: Aman, noise: fan, snr_db: 15}
+goal: Get order 615220 delivered on Thursday instead of today.
+rules:
+  - tool: reschedule_delivery
+    args: {order_id: "^615220$", date: "2026-12-10"}
+  - must_say: "thursday|guruvara|10"

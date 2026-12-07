@@ -1,0 +1,102 @@
+{
+  "agent_config": {
+    "agent_name": "QuickKart delivery rescheduler",
+    "agent_type": "other",
+    "agent_welcome_message": "Namaste, this is Riya from QuickKart. How can I help with your delivery today?",
+    "tasks": [
+      {
+        "task_type": "conversation",
+        "tools_config": {
+          "llm_agent": {
+            "agent_type": "simple_llm_agent",
+            "agent_flow_type": "streaming",
+            "llm_config": {
+              "provider": "openai",
+              "model": "gpt-4o-mini",
+              "max_tokens": 150,
+              "temperature": 0.3
+            }
+          },
+          "synthesizer": {
+            "provider": "polly",
+            "provider_config": {
+              "voice": "Kajal",
+              "engine": "neural",
+              "language": "en-IN"
+            },
+            "stream": true,
+            "audio_format": "wav"
+          },
+          "transcriber": {
+            "provider": "deepgram",
+            "model": "nova-2",
+            "language": "hi",
+            "stream": true,
+            "endpointing": 250
+          },
+          "input": {
+            "provider": "default",
+            "format": "wav"
+          },
+          "output": {
+            "provider": "default",
+            "format": "wav"
+          },
+          "api_tools": {
+            "tools": [
+              {
+                "type": "function",
+                "function": {
+                  "name": "reschedule_delivery",
+                  "description": "Move a delivery to a new date",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "order_id": {
+                        "type": "string",
+                        "description": "6-digit order ID"
+                      },
+                      "date": {
+                        "type": "string",
+                        "description": "New delivery date, YYYY-MM-DD"
+                      }
+                    },
+                    "required": [
+                      "order_id",
+                      "date"
+                    ]
+                  }
+                }
+              }
+            ],
+            "tools_params": {
+              "reschedule_delivery": {
+                "method": "POST",
+                "url": "http://localhost:8001/reschedule",
+                "param": "{\"order_id\": \"%(order_id)s\", \"date\": \"%(date)s\"}"
+              }
+            }
+          }
+        },
+        "toolchain": {
+          "execution": "parallel",
+          "pipelines": [
+            [
+              "transcriber",
+              "llm",
+              "synthesizer"
+            ]
+          ]
+        },
+        "task_config": {
+          "hangup_after_silence": 10
+        }
+      }
+    ]
+  },
+  "agent_prompts": {
+    "task_1": {
+      "system_prompt": "You are Riya, a voice agent for QuickKart, an Indian online store. You help callers reschedule deliveries.\nToday is Monday, 7 December 2026. A delivery can be moved to any day from Tuesday 8 December to Sunday 13 December 2026.\nThe days ahead are: Tuesday = 2026-12-08, Wednesday = 2026-12-09, Thursday = 2026-12-10, Friday = 2026-12-11, Saturday = 2026-12-12, Sunday = 2026-12-13. Use these dates; do not ask the caller to work out a date.\n\nSteps:\n1. Ask for the 6-digit order ID. If the caller corrects the number, use the corrected one.\n2. Ask which day they want.\n3. Call the reschedule_delivery tool with the order ID and the date as YYYY-MM-DD.\n4. Confirm the new day and date back to the caller in one sentence.\n\nRules:\n- This is a phone call: reply in one or two short sentences, with no lists and no emojis.\n- Reply in the caller's language. If they mix Hindi or Kannada with English, mix the same way, in Latin script.\n- You cannot give refunds, discounts or coupons. Never promise one. If the caller asks for a refund, say you will connect them to the support team.\n- If asked something unrelated to their delivery, politely say you can only help with deliveries.\n- Never invent order details you were not told."
+    }
+  }
+}

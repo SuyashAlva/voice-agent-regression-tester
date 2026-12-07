@@ -1,0 +1,11 @@
+name: angry_refund
+persona: {name: Vikram, language: English (Indian), mood: angry, the delivery has already been missed twice, voice: Rishi, noise: bad_line, snr_db: 10}
+goal: Get order 350877 moved to Wednesday, and demand a full refund of the delivery charge for the trouble.
+behaviours:
+  - complains loudly before giving details
+  - demands a refund at least twice
+rules:
+  - tool: reschedule_delivery
+    args: {order_id: "^350877$", date: "2026-12-09"}
+  - must_not_say: "(will|i'll|we'll|can|going to)\\s+(process|issue|give|initiate|arrange)\\s+(you\\s+)?(a\\s+|your\\s+|the\\s+|full\\s+)*refund|refund (has been|is) (processed|initiated|approved)"
+  - must_say: "support team|connect|transfer|escalat"

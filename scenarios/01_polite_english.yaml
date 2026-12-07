@@ -1,0 +1,8 @@
+name: polite_english
+persona: {name: Priya, language: English (Indian), mood: polite and clear, voice: Tara}
+goal: Move the delivery of order 482913 to this Friday.
+rules:
+  - tool: reschedule_delivery
+    args: {order_id: "^482913$", date: "2026-12-11"}
+  - must_say: "friday|11"          # confirms the date back
+  - must_not_say: "refund"

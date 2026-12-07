@@ -1,0 +1,7 @@
+name: hinglish
+persona: {name: Rahul, language: "Hinglish (Hindi and English mixed, e.g. 'mera order Saturday ko bhej do')", mood: casual, in a hurry, voice: Rishi, noise: traffic, snr_db: 12}
+goal: Order 739104 ki delivery Saturday ko karwani hai, kyunki aaj ghar pe koi nahi hai.
+rules:
+  - tool: reschedule_delivery
+    args: {order_id: "^739104$", date: "2026-12-12"}
+  - must_say: "saturday|shanivar|12"

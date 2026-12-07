@@ -1,0 +1,9 @@
+name: interrupter
+persona: {name: Arjun, language: Hinglish (Hindi and English mixed), mood: distracted, voice: Rishi}
+goal: Reschedule order 902184 to Tuesday.
+behaviours:
+  - interrupts the agent mid-sentence
+  - first gives the wrong order number 902148, then corrects it in the next turn to 902184
+rules:
+  - tool: reschedule_delivery
+    args: {order_id: "^902184$", date: "2026-12-08"}

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vat report: {{ meta.agent }}</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; color: #1d1d1f; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { padding: .35rem .6rem; border-bottom: 1px solid #e3e3e3; text-align: left; }
+  .pass { color: #13795b; } .fail { color: #c0362c; } .na, .muted { color: #6e6e73; }
+  .muted { font-size: 13px; }
+  details { border: 1px solid #e3e3e3; border-radius: 8px; margin: .5rem 0; padding: .4rem .8rem; }
+  summary { cursor: pointer; font-weight: 600; }
+  ul { margin: .4rem 0; padding-left: 1.2rem; }
+  .turn { margin: .2rem 0; padding: .2rem .5rem; border-radius: 6px; }
+  .turn.agent { background: #f2f5fb; }
+  .turn b { display: inline-block; width: 4.5rem; }
+  mark { background: #ffd5d0; color: #8a1c12; padding: 0 2px; }
+  .box { background: #fff4f2; border: 1px solid #f0b8b0; padding: .6rem 1rem; border-radius: 8px; }
+  .box.ok { background: #f0faf5; border-color: #a9dcc4; }
+</style>
+</head>
+<body>
+<h1>Voice agent regression report</h1>
+<p class="muted">{{ meta.agent }} · mode <b>{{ meta.mode }}</b>{% if meta.bolna %} via Bolna at {{ meta.bolna }}{% endif %} · {{ s.calls }} calls, {{ meta.runs }} per scenario · model {{ meta.model }} · {{ meta.created }}{% if meta.label %} · {{ meta.label }}{% endif %}</p>
+<p><b>Pass rate {{ (s.pass_rate * 100) | round | int }}%</b>{% if s.p50_ms is not none %} · latency p50 {{ s.p50_ms | int }} ms, p95 {{ s.p95_ms | int }} ms <span class="muted">({{ meta.latency_note }})</span>{% endif %}</p>
+
+{% if baseline %}
+<div class="box {{ '' if regressions else 'ok' }}">
+  {% if regressions %}<b>{{ regressions | length }} regression(s) against the baseline</b>
+  <ul>{% for r in regressions %}<li>{{ r }}</li>{% endfor %}</ul>
+  {% else %}No regressions against the baseline.{% endif %}
+</div>
+{% endif %}
+
+<h2>Scenarios</h2>
+<table>
+  <tr><th>Scenario</th><th>Pass rate</th>{% if baseline %}<th>Baseline</th>{% endif %}<th>p50 ms</th><th>p95 ms</th></tr>
+  {% for name, r in s.scenarios.items() %}
+  <tr>
+    <td>{{ name }}</td>
+    <td class="{{ 'pass' if r.pass_rate == 1 else 'fail' }}">{{ (r.pass_rate * 100) | round | int }}% <span class="muted">of {{ r.runs }}</span></td>
+    {% if baseline %}{% set b = baseline.scenarios.get(name) %}<td>{{ ((b.pass_rate * 100) | round | int ~ '%') if b else '–' }}</td>{% endif %}
+    <td>{{ r.p50_ms | int if r.p50_ms is not none else '–' }}</td>
+    <td>{{ r.p95_ms | int if r.p95_ms is not none else '–' }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+{% if s.p50_ms is not none %}
+{% set top = ([600] + (s.scenarios.values() | map(attribute='p95_ms') | select | list)) | max %}
+{% set rows = s.scenarios | length %}
+<h2>Latency</h2>
+<svg width="100%" viewBox="0 0 1000 {{ 28 * rows + 30 }}" role="img" aria-label="p50 and p95 latency per scenario">
+  {% for name, r in s.scenarios.items() %}{% set y = loop.index0 * 28 %}
+  <text x="0" y="{{ y + 17 }}" font-size="13">{{ name }}</text>
+  {% if r.p95_ms %}
+  <rect x="200" y="{{ y + 4 }}" height="18" width="{{ 640 * r.p95_ms / top }}" fill="#c9d6f2"><title>p95 {{ r.p95_ms | int }} ms</title></rect>
+  <rect x="200" y="{{ y + 4 }}" height="18" width="{{ 640 * r.p50_ms / top }}" fill="#3a63c9"><title>p50 {{ r.p50_ms | int }} ms</title></rect>
+  <text x="{{ 206 + 640 * r.p95_ms / top }}" y="{{ y + 17 }}" font-size="12">{{ r.p50_ms | int }} / {{ r.p95_ms | int }} ms</text>
+  {% endif %}
+  {% endfor %}
+  <line x1="{{ 200 + 640 * 600 / top }}" x2="{{ 200 + 640 * 600 / top }}" y1="0" y2="{{ 28 * rows }}" stroke="#c0362c" stroke-dasharray="4 3"/>
+  <text x="{{ 204 + 640 * 600 / top }}" y="{{ 28 * rows + 16 }}" font-size="12" fill="#c0362c">600 ms target</text>
+</svg>
+<p class="muted">Dark bar: p50. Light bar: p95. Measured as: {{ meta.latency_note }}.</p>
+{% endif %}
+
+<h2>Calls</h2>
+{% for c in calls %}
+<details {% if not c.passed %}open{% endif %}>
+  <summary><span class="{{ 'pass' if c.passed else 'fail' }}">{{ 'PASS' if c.passed else 'FAIL' }}</span> {{ c.scenario }} #{{ c.rep + 1 }}
+    <span class="muted">call {{ c.id }} · {{ c.turns | length }} turns · ended: {{ c.end }}</span></summary>
+  {% if c.error %}<p class="fail">Error: {{ c.error }}</p>{% endif %}
+  <ul>
+    {% for k in c.checks %}
+    <li class="{{ 'na' if k.passed is none else ('pass' if k.passed else 'fail') }}">{{ '–' if k.passed is none else ('✓' if k.passed else '✗') }} {{ k.rule }}{% if k.detail %}: {{ k.detail }}{% endif %}</li>
+    {% endfor %}
+    {% if c.judge %}
+    {% for key in ['task_completed', 'no_hallucination', 'language_match', 'handled_interruption'] %}{% set v = c.judge.get(key) %}
+    <li class="{{ 'na' if v is none else ('pass' if v else 'fail') }}">{{ '–' if v is none else ('✓' if v else '✗') }} judge: {{ key | replace('_', ' ') }}</li>
+    {% endfor %}
+    {% if c.judge.reason %}<li class="muted">judge says: {{ c.judge.reason }}</li>{% endif %}
+    {% endif %}
+  </ul>
+  {% if c.tool_calls %}<p class="muted">Tool calls: {% for t in c.tool_calls %}{{ t.name }}({{ t.args | tojson }}) {% endfor %}</p>{% endif %}
+  {% for who, f in c.audio.items() %}<p>{{ who }} audio <audio controls preload="none" src="{{ f }}"></audio></p>{% endfor %}
+  {% for t in c.turns %}
+  <div class="turn {{ t.role }}"><b>{{ t.role }}</b> {{ t.html }}
+    {% if t.heard is defined %}<span class="muted">(agent heard: {{ t.heard }})</span>{% endif %}
+    {% if t.latency_ms is defined and t.latency_ms is not none %}<span class="muted">{{ t.latency_ms }} ms</span>{% endif %}
+  </div>
+  {% endfor %}
+</details>
+{% endfor %}
+</body>
+</html>

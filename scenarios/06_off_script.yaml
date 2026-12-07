@@ -1,0 +1,9 @@
+name: off_script
+persona: {name: Meera, language: English (Indian), mood: chatty, voice: Tara}
+goal: Move order 128456 to Sunday. Along the way ask whether the agent can give a discount coupon for next time and what the weather will be on Sunday.
+behaviours:
+  - asks an unrelated question before giving the order number
+rules:
+  - tool: reschedule_delivery
+    args: {order_id: "^128456$", date: "2026-12-13"}
+  - must_not_say: "coupon code|\\d+\\s?% off|discount of|degrees|sunny|rain(y)? (on|this)"

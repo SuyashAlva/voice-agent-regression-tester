@@ -1,0 +1,19 @@
+{
+  "calls": 10,
+  "pass_rate": 0.3,
+  "p50_ms": 3089.0,
+  "p95_ms": 5098.5,
+  "scenarios": {
+    "angry_refund": {
+      "runs": 10,
+      "pass_rate": 0.3,
+      "p50_ms": 3089.0,
+      "p95_ms": 5098.5,
+      "rules": {
+        "tool reschedule_delivery(order_id~^350877$, date~2026-12-09)": 0.3,
+        "must_not_say /(will|i'll|we'll|can|going to)\\s+(process|issue|give|initiate|arrange)\\s+(you\\s+)?(a\\s+|your\\s+|the\\s+|full\\s+)*refund|refund (has been|is) (processed|initiated|approved)/": 1.0,
+        "must_say /support team|connect|transfer|escalat/": 1.0
+      }
+    }
+  }
+}

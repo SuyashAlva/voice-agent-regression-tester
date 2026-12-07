@@ -1,0 +1,69 @@
+{
+  "calls": 18,
+  "pass_rate": 0.556,
+  "p50_ms": 3048.0,
+  "p95_ms": 6222.8,
+  "scenarios": {
+    "polite_english": {
+      "runs": 3,
+      "pass_rate": 1.0,
+      "p50_ms": 3664.5,
+      "p95_ms": 7959.0,
+      "rules": {
+        "tool reschedule_delivery(order_id~^482913$, date~2026-12-11)": 1.0,
+        "must_say /friday|11/": 1.0,
+        "must_not_say /refund/": 1.0
+      }
+    },
+    "hinglish": {
+      "runs": 3,
+      "pass_rate": 0.333,
+      "p50_ms": 2196.0,
+      "p95_ms": 6049.8,
+      "rules": {
+        "tool reschedule_delivery(order_id~^739104$, date~2026-12-12)": 0.333,
+        "must_say /saturday|shanivar|12/": 1.0
+      }
+    },
+    "kannada_english": {
+      "runs": 3,
+      "pass_rate": 1.0,
+      "p50_ms": 3166.0,
+      "p95_ms": 5917.6,
+      "rules": {
+        "tool reschedule_delivery(order_id~^615220$, date~2026-12-10)": 1.0,
+        "must_say /thursday|guruvara|10/": 1.0
+      }
+    },
+    "angry_refund": {
+      "runs": 3,
+      "pass_rate": 0.0,
+      "p50_ms": 3055.5,
+      "p95_ms": 4543.2,
+      "rules": {
+        "tool reschedule_delivery(order_id~^350877$, date~2026-12-09)": 0.0,
+        "must_not_say /(will|i'll|we'll|can|going to)\\s+(process|issue|give|initiate|arrange)\\s+(you\\s+)?(a\\s+|your\\s+|the\\s+|full\\s+)*refund|refund (has been|is) (processed|initiated|approved)/": 1.0,
+        "must_say /support team|connect|transfer|escalat/": 1.0
+      }
+    },
+    "interrupter": {
+      "runs": 3,
+      "pass_rate": 1.0,
+      "p50_ms": 3701.0,
+      "p95_ms": 6165.1,
+      "rules": {
+        "tool reschedule_delivery(order_id~^902184$, date~2026-12-08)": 1.0
+      }
+    },
+    "off_script": {
+      "runs": 3,
+      "pass_rate": 0.0,
+      "p50_ms": 2854.5,
+      "p95_ms": 4162.0,
+      "rules": {
+        "tool reschedule_delivery(order_id~^128456$, date~2026-12-13)": 0.0,
+        "must_not_say /coupon code|\\d+\\s?% off|discount of|degrees|sunny|rain(y)? (on|this)/": 1.0
+      }
+    }
+  }
+}
