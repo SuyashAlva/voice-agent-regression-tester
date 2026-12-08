@@ -13,6 +13,11 @@ from .caller import caller_turn
 from .score import judge, pct, rule_checks
 
 
+def _live(role: str, text: str, note: str = ""):
+    """Print each line as it happens, so a run can be watched."""
+    print(f"  {role:<7}{text}{f'   ({note})' if note else ''}", flush=True)
+
+
 async def run_call(s, make_agent, mode: str, rep: int, prompt: str, use_judge: bool, audio_dir: Path) -> dict:
     agent = make_agent()
     local = isinstance(agent, LocalAgent)
@@ -21,6 +26,7 @@ async def run_call(s, make_agent, mode: str, rep: int, prompt: str, use_judge: b
         welcome = await agent.start()
         if welcome:
             turns.append({"role": "agent", "text": welcome})
+            _live("agent", welcome)
         for _ in range(s.max_turns):
             text, done = await caller_turn(s, turns)
             if not text:
@@ -28,6 +34,7 @@ async def run_call(s, make_agent, mode: str, rep: int, prompt: str, use_judge: b
                 break
             turn, pcm, stt_ms = {"role": "caller", "text": text}, None, 0.0
             turns.append(turn)
+            _live("caller", text)
             if mode == "audio":
                 spoken = re.sub(r"\d{4,}", lambda m: " ".join(m.group()), text)  # callers read order IDs digit by digit
                 pcm = add_noise(tts(spoken, s.persona.voice), s.persona.noise, s.persona.snr_db, seed=rep * 1000 + len(turns))
@@ -36,9 +43,13 @@ async def run_call(s, make_agent, mode: str, rep: int, prompt: str, use_judge: b
                     t0 = time.perf_counter()
                     turn["heard"] = await asyncio.to_thread(stt, pcm)
                     stt_ms = (time.perf_counter() - t0) * 1000
+                    _live("heard", turn["heard"])
             reply, calls, lat = await agent.reply(turn.get("heard", text), pcm=pcm, barge_in=s.interrupts)
             turns.append({"role": "agent", "text": reply, "latency_ms": None if lat is None else round(lat + stt_ms),
                           **({"tool_calls": calls} if local else {})})
+            for c in calls if local else []:
+                _live("tool", f'{c["name"]}({c["args"]})')
+            _live("agent", reply, f"{lat / 1000:.1f} s" if lat is not None else "")
             if done:
                 end = "caller_ended"
                 break

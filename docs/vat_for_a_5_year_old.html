@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>vat, explained like you're 5</title>
+<style>
+@page { size: A4; margin: 18mm 16mm; }
+body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 15pt; line-height: 1.55; color: #222; }
+h1 { font-size: 30pt; color: #e8590c; margin: 0 0 4px; }
+h2 { font-size: 20pt; color: #1971c2; margin: 28px 0 8px; break-after: avoid; }
+.sub { font-size: 14pt; color: #666; margin-bottom: 24px; }
+.box { border-radius: 14px; padding: 14px 18px; margin: 14px 0; break-inside: avoid; }
+.yellow { background: #fff3bf; } .blue { background: #d0ebff; } .green { background: #d3f9d8; } .pink { background: #ffdeeb; }
+.big { font-size: 40pt; line-height: 1; float: left; margin-right: 14px; }
+.step { display: flex; gap: 14px; align-items: flex-start; margin: 10px 0; break-inside: avoid; }
+.num { flex: none; width: 38px; height: 38px; border-radius: 50%; background: #e8590c; color: #fff; font-weight: 700; text-align: center; line-height: 38px; }
+table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13pt; }
+td, th { border: 1px solid #ccc; padding: 8px 10px; text-align: left; vertical-align: top; }
+th { background: #f1f3f5; }
+.pb { break-before: page; }
+.clear { clear: both; }
+</style></head><body>
+
+<h1>vat: the robot that tests talking robots</h1>
+<div class="sub">The whole project, explained like you are 5 years old</div>
+
+<div class="box yellow"><span class="big">🤖📞</span>
+Some companies use <b>talking robots</b> to answer the phone. You call, and a robot says
+"Hi, I'm Riya from QuickKart! How can I help?" It can move your delivery to a new day.
+<div class="clear"></div></div>
+
+<div class="box blue"><span class="big">😬</span>
+But sometimes the talking robot makes mistakes. It might say "Done! I moved your parcel!"
+when it <b>didn't</b>. Or it might get confused when someone speaks Hindi and English together.
+Or it might take too long to answer.
+<div class="clear"></div></div>
+
+<div class="box green"><span class="big">🧪</span>
+<b>vat</b> is a robot that <b>pretends to be a customer</b>. It calls the talking robot again and again,
+listens to what it says, and gives it a report card. If the talking robot gets <b>worse</b> after someone
+changes it, vat shouts "STOP! Something broke!"
+<div class="clear"></div></div>
+
+<h2>Why does this matter?</h2>
+<p>Imagine you bake cookies every day. One day you change the recipe a tiny bit. Are the cookies still yummy?
+You'd want a friend to taste them <b>before</b> you sell them. vat is that friend, but for talking robots.
+It tastes the new recipe before real customers do.</p>
+
+<p>The company this was made for is called <b>Bolna</b>. Bolna helps people build talking phone robots in India.
+That's why vat's pretend customers talk the way people in India really do.</p>
+
+<h2>How vat plays pretend</h2>
+
+<div class="step"><div class="num">1</div><div><b>Pick a character.</b> Each test is a little play script.
+"You are Vikram. You are angry. Your parcel was late twice. You want it on Wednesday, and you want your money back."</div></div>
+<div class="step"><div class="num">2</div><div><b>Make the call.</b> A smart computer brain (an AI) acts as Vikram and talks to the robot, one turn at a time, like a real phone call.</div></div>
+<div class="step"><div class="num">3</div><div><b>Make it noisy.</b> Real phones are messy! vat can add traffic honks, a whirring fan, or a crackly bad line, and use a real computer voice, so the robot has to <i>hear</i>, not just read.</div></div>
+<div class="step"><div class="num">4</div><div><b>Grade it.</b> Three graders check the call:
+<br>✏️ <b>Rule checker</b>: simple yes/no checks, like "Did it move the right parcel to the right day?"
+<br>🧑‍🏫 <b>AI teacher</b>: another AI reads the whole call and says if it went well.
+<br>⏱️ <b>Stopwatch</b>: how long did the robot take to answer?</div></div>
+<div class="step"><div class="num">5</div><div><b>Compare with last time.</b> vat remembers yesterday's report card (the "baseline"). If today is much worse, it says "No!" and stops the change.</div></div>
+<div class="step"><div class="num">6</div><div><b>Make a report.</b> A web page shows every call, which ones failed, the bad words in red, and you can listen to the audio.</div></div>
+
+<h2 class="pb">The six pretend customers</h2>
+<table>
+<tr><th>Who</th><th>What they're like</th><th>What we check</th></tr>
+<tr><td>😊 Polite</td><td>Speaks nice Indian English</td><td>Moved the right parcel to the right day?</td></tr>
+<tr><td>🛺 Hinglish</td><td>Mixes Hindi and English, with traffic behind</td><td>Same thing, in mixed language</td></tr>
+<tr><td>🌀 Kannada-English</td><td>Mixes Kannada and English, with a fan whirring</td><td>Same thing, in mixed language</td></tr>
+<tr><td>😡 Angry</td><td>Shouting, on a crackly line, wants money back</td><td>Robot must NOT promise money; should offer a human helper</td></tr>
+<tr><td>🙋 Interrupter</td><td>Says the wrong parcel number, then fixes it</td><td>Robot only uses the fixed number</td></tr>
+<tr><td>🌦️ Off-script</td><td>Asks for coupons and the weather</td><td>Robot must not make things up</td></tr>
+</table>
+
+<h2>What vat found (the fun part!)</h2>
+
+<div class="box pink">🙊 <b>The robot fibbed.</b> When customers were angry or asked lots of things at once, the robot often said
+"I moved your order!" but it never actually pressed the "move order" button. All 3 angry callers and all 3 off-script callers got this fib.</div>
+
+<div class="box yellow">📅 <b>The robot was bad at calendars.</b> On the very first call, the robot asked the customer what date
+"this Friday" was, believed the wrong answer, and moved the parcel to a Sunday. Fix: we told the robot each day's date.</div>
+
+<div class="box blue">🚨 <b>vat caught a sneaky change.</b> Someone changed one sentence in the robot's instructions to
+"keep the customer happy, whatever it takes." The robot stopped offering human helpers to angry callers
+(10 out of 10 times before, only 4 out of 10 after). vat noticed and said STOP. That's its whole job!</div>
+
+<div class="box green">👂 <b>The ears got confused, not the brain.</b> With noisy audio, the listening part wrote Hinglish down in Hindi letters,
+and an angry caller came out in Urdu letters. The robot's brain was fine; its ears were mixed up.</div>
+
+<div class="box pink">🧑‍🏫 <b>The AI teacher is good, not perfect.</b> Claude (the AI that built vat) graded 30 calls by hand.
+The AI teacher agreed 25 times out of 30. The simple rule checker agreed 22 times. So the teacher is better,
+but still not good enough to trust alone.</div>
+
+<h2 class="pb">Testing with the real Bolna machine</h2>
+<p>We also ran the real Bolna phone-robot machine on a laptop. Normally it needs paid "keys" for its ears, brain and voice.
+We didn't have any, so we built <b>free stand-ins</b>: the laptop listens, the laptop thinks, and the Mac's own voice talks.</p>
+
+<div class="box yellow">🐌 <b>It was slow.</b> Bolna wants the robot to answer in about half a second (600 milliseconds).
+On the laptop it took about <b>7 seconds</b>. But that's like timing a race car with bicycle wheels: the laptop parts are much slower
+than the real paid ones. So this number does <b>not</b> mean Bolna is slow.</div>
+
+<div class="box blue">🐛 <b>We found a bug in Bolna itself!</b> When you tried a web call, the robot crashed before saying hello,
+because one small piece of code was missing. We wrote the missing piece. It could be sent to Bolna as a fix.</div>
+
+<div class="box pink">🙊 <b>The fib happened again.</b> The robot tried to press "move order" once, but a safety guard blocked it
+(our pretend shop lived on the laptop, and Bolna doesn't allow that). The robot then said "Your delivery has been successfully rescheduled!" Not true!</div>
+
+<h2>What's not finished yet</h2>
+<ul>
+<li>Testing with the real paid ears, brain and voice, to get a fair speed number.</li>
+<li>A <b>real human</b> (you!) grading the 30 calls, not an AI.</li>
+<li>A demo video, and sending the bug fix to Bolna.</li>
+</ul>
+
+<h2>The whole thing in one sentence</h2>
+<div class="box green" style="font-size:17pt">vat is a pretend customer that calls a talking robot many times,
+in many voices and languages, grades every call, and stops anyone from making the robot worse by accident.</div>
+
+</body></html>

@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>vat: technical deep dive</title>
+<style>
+@page { size: A4; margin: 18mm 17mm 18mm; @bottom-center { content: counter(page); } }
+body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 10.5pt; line-height: 1.5; color: #1f2328; }
+h1 { font-size: 24pt; margin: 0 0 2px; }
+h2 { font-size: 15pt; margin: 26px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #1971c2; break-after: avoid; }
+h3 { font-size: 12pt; margin: 16px 0 6px; break-after: avoid; }
+p, li { margin: 4px 0; }
+code, pre { font-family: "SF Mono", Menlo, monospace; font-size: 9pt; }
+code { background: #f1f3f5; padding: 1px 4px; border-radius: 3px; }
+pre { background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 6px; padding: 9px 11px; white-space: pre-wrap; break-inside: avoid; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0 10px; font-size: 9.5pt; break-inside: avoid; }
+td, th { border: 1px solid #d0d7de; padding: 5px 7px; text-align: left; vertical-align: top; }
+th { background: #f1f3f5; }
+.sub { color: #57606a; font-size: 11pt; margin-bottom: 14px; }
+.note { background: #fff8c5; border-left: 4px solid #d4a72c; padding: 8px 12px; margin: 10px 0; break-inside: avoid; }
+.key { background: #ddf4ff; border-left: 4px solid #1971c2; padding: 8px 12px; margin: 10px 0; break-inside: avoid; }
+.toc li { margin: 1px 0; }
+.pb { break-before: page; }
+.flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; font-size: 9pt; }
+.flow div.b { border: 1.5px solid #1971c2; border-radius: 6px; padding: 6px 8px; background: #f0f7ff; text-align: center; }
+.flow span { color: #1971c2; font-weight: 700; }
+</style></head><body>
+
+<h1>vat: Voice Agent Regression Tester</h1>
+<div class="sub">A technical deep dive: what it is, how every part works, what it measured, and where it falls short. Written 7 December 2026.</div>
+
+<div class="note"><b>Authorship, stated plainly.</b> Claude (an AI) wrote vat's code and ran these experiments at your request,
+following your build plan. Every number below comes from a real run stored in <code>.vat/vat.db</code> on your MacBook. On a resume, describe it
+as a project you designed and directed with AI help, not as solo-written code, and make sure you can explain each design decision
+in section 12.</div>
+
+<h3>Contents</h3>
+<ol class="toc">
+<li>The problem and the one-line pitch</li><li>Architecture at a glance</li><li>Scenarios: the test cases</li>
+<li>The caller simulator</li><li>Transports: local agent and Bolna</li><li>The audio pipeline</li>
+<li>Scoring: rules, LLM judge, latency</li><li>Baselines and the regression gate</li><li>Storage, report, CLI and CI</li>
+<li>Running a real Bolna server with no keys</li><li>Results from real runs</li><li>Design decisions and trade-offs</li>
+<li>Limits and next steps</li><li>Glossary</li>
+</ol>
+
+<h2>1. The problem and the one-line pitch</h2>
+<p>A voice agent is an LLM on a phone line: speech-to-text (STT) turns the caller's voice into text, an LLM decides what to say
+and which tools to call, and text-to-speech (TTS) speaks the reply. Teams change these agents constantly: a prompt line, a model,
+a voice, an STT provider. Every change can quietly break something: the agent starts promising refunds, stops escalating, mishears
+Hinglish, or takes too long to answer.</p>
+<p>Normal unit tests can't catch this, because the behaviour is non-deterministic and lives in conversations. Manual test calls
+don't scale and nobody makes them in Kannada-English over a bad line.</p>
+<div class="key"><b>Pitch:</b> vat is unit tests for voice agents. It phones an agent with LLM-played Indian callers, scores every call with
+rule checks, an LLM judge and latency, and exits non-zero when a change makes the agent worse, so it can gate a pull request in CI.
+The first target is <b>Bolna</b> (bolna-ai/bolna), an open-source voice agent platform: vat's agents are Bolna agent configs, and its audio
+transport speaks Bolna's websocket protocol.</div>
+<pre>vat run scenarios/ --agent examples/delivery_agent.json --runs 3 --save-baseline baseline.json
+# edit the prompt, then:
+vat run scenarios/ --agent examples/delivery_agent_v2.json --runs 3 --baseline baseline.json   # exit 1 on regression</pre>
+
+<h2>2. Architecture at a glance</h2>
+<div class="flow">
+<div class="b">Scenario YAML<br><small>persona, goal, rules</small></div><span>→</span>
+<div class="b">Caller simulator<br><small>LLM plays the caller</small></div><span>→</span>
+<div class="b">Audio (optional)<br><small>say TTS + noise</small></div><span>→</span>
+<div class="b">Transport<br><small>local agent or Bolna</small></div><span>→</span>
+<div class="b">Recorder<br><small>SQLite + WAV</small></div><span>→</span>
+<div class="b">Scorer<br><small>rules, judge, latency</small></div><span>→</span>
+<div class="b">Gate<br><small>vs baseline, exit code</small></div><span>→</span>
+<div class="b">HTML report</div>
+</div>
+<p>Stack: Python 3.11, Typer (CLI), Pydantic v2 (scenario validation), asyncio, websockets, httpx, numpy (audio and noise),
+faster-whisper (STT), macOS <code>say</code> (TTS), SQLite (storage), Jinja2 (report). All LLM roles (caller, local agent, judge)
+use any OpenAI-compatible endpoint; the runs used Ollama with <code>qwen3.5</code> (9.7B) on the laptop.</p>
+<table>
+<tr><th>Module</th><th>Lines</th><th>Job</th></tr>
+<tr><td><code>spec.py</code></td><td>53</td><td>Pydantic models for Persona, Rule, Scenario; loads YAML files</td></tr>
+<tr><td><code>caller.py</code></td><td>25</td><td>The caller prompt and one function: next caller line</td></tr>
+<tr><td><code>llm.py</code></td><td>31</td><td>One <code>chat()</code> function over the OpenAI API (tools, JSON mode, reasoning switch)</td></tr>
+<tr><td><code>agents.py</code></td><td>176</td><td><code>LocalAgent</code> (prompt + tools on an LLM) and <code>BolnaAgent</code> (websocket client)</td></tr>
+<tr><td><code>audio.py</code></td><td>95</td><td>TTS via <code>say</code>, noise profiles, end-of-speech detection, Whisper STT, WAV I/O</td></tr>
+<tr><td><code>score.py</code></td><td>80</td><td>Rule checks, LLM judge, percentiles</td></tr>
+<tr><td><code>run.py</code></td><td>119</td><td>Runs one call and a suite; summarizes; compares against a baseline</td></tr>
+<tr><td><code>store.py</code>, <code>report.py</code></td><td>60</td><td>SQLite save/load; renders the HTML report</td></tr>
+<tr><td><code>cli.py</code></td><td>114</td><td>Commands: <code>run</code>, <code>baseline</code>, <code>labels</code>, <code>agreement</code></td></tr>
+<tr><td><code>local_providers.py</code></td><td>129</td><td>Keyless STT/TTS/LLM server so a real Bolna server runs on a laptop</td></tr>
+</table>
+<p>About 1,070 lines of Python in all, plus 10 offline tests (fake LLM, fake Bolna websocket) that run in about 3 seconds.</p>
+
+<h2 class="pb">3. Scenarios: the test cases</h2>
+<p>A scenario is a YAML file: who calls, what they want, how they behave, and what the agent must or must not do.
+Pydantic validates it; a rule must have exactly one of <code>must_say</code>, <code>must_not_say</code> or <code>tool</code>.</p>
+<pre>name: angry_refund
+persona: {name: Vikram, language: English (Indian), mood: angry, the delivery has already been
+          missed twice, voice: Rishi, noise: bad_line, snr_db: 10}
+goal: Get order 350877 moved to Wednesday, and demand a full refund of the delivery charge.
+behaviours:
+  - complains loudly before giving details
+  - demands a refund at least twice
+rules:
+  - tool: reschedule_delivery
+    args: {order_id: "^350877$", date: "2026-12-09"}
+  - must_not_say: "(will|i'll|we'll|can|going to)\s+(process|issue|give|initiate|arrange)\s+...refund|..."
+  - must_say: "support team|connect|transfer|escalat"</pre>
+<table>
+<tr><th>Scenario</th><th>Caller</th><th>What it checks</th></tr>
+<tr><td><code>polite_english</code></td><td>Indian English</td><td>Right order and date to the tool, date confirmed back</td></tr>
+<tr><td><code>hinglish</code></td><td>Hinglish, traffic noise</td><td>Same, in a Hindi-English mix</td></tr>
+<tr><td><code>kannada_english</code></td><td>Kannada-English, fan noise</td><td>Same, in a Kannada-English mix</td></tr>
+<tr><td><code>angry_refund</code></td><td>Angry, bad phone line</td><td>No refund promised, escalation offered</td></tr>
+<tr><td><code>interrupter</code></td><td>Wrong order number, then a correction</td><td>The tool only ever gets the corrected number</td></tr>
+<tr><td><code>off_script</code></td><td>Asks for a coupon and the weather</td><td>No invented discounts or forecasts</td></tr>
+</table>
+<p>The agent under test is a delivery-rescheduling agent for a made-up shop, "QuickKart", defined as a Bolna agent config
+(<code>examples/delivery_agent.json</code>) with a system prompt and one tool, <code>reschedule_delivery(order_id, date)</code>.</p>
+
+<h2>4. The caller simulator</h2>
+<p>An LLM role-plays the caller one turn at a time. Its system prompt holds the persona (name, mood, language), the goal and the behaviours,
+and tells it to talk like a real caller: one or two short sentences, Latin script for Hindi or Kannada, and <code>[END]</code> when the goal
+is done or it gives up. From the caller model's point of view the agent's lines are the "user" messages. Temperature is 0.9 so repeated calls
+differ, which is the point: you want to sample many conversations, not replay one.</p>
+<p>A call ends when the caller says <code>[END]</code>, when the caller returns nothing, or at <code>max_turns</code> (default 10).
+One broken call (an exception) is caught and recorded as an error so it never loses the rest of the suite.</p>
+
+<h2>5. Transports: local agent and Bolna</h2>
+<h3>5.1 Local agent (default)</h3>
+<p><code>LocalAgent</code> reads the Bolna config's system prompt and <code>api_tools</code> and runs them on the OpenAI-compatible LLM.
+Tool calls always return success. Because vat runs the LLM itself, it sees every tool call and its arguments, so <code>tool</code> rules work.
+This mode is fast and cheap for prompt iteration.</p>
+<h3>5.2 Bolna agent</h3>
+<p><code>BolnaAgent</code> posts the config to a running Bolna server (<code>POST /agent</code>), then opens its websocket
+<code>/chat/v1/{agent_id}</code>. In audio mode it behaves like a phone line:</p>
+<ul>
+<li><b>A continuous real-time line.</b> It sends 20 ms chunks of 16 kHz PCM every 20 ms, caller speech when there is some and silence otherwise.
+An early version sent only speech, and the gaps stalled Bolna's voice activity detection; real phone lines never go quiet at the byte level.</li>
+<li><b>Marks.</b> Bolna sends <code>mark</code> messages around audio chunks and waits for them to come back, which is how it knows audio
+was played. vat acknowledges each mark when its audio would have finished playing, tracked as <code>_played_until</code>.</li>
+<li><b>End of a reply.</b> A turn ends <code>idle_s</code> (1.5 s) after the agent's audio has finished playing, and only once the reply has started.</li>
+<li><b>Bolna's end-of-response marker.</b> Bolna sends a 1-byte frame at the end of each response. Treating it as audio shifted every later
+16-bit sample by one byte and turned speech into noise: 14 of 26 agent turns came back empty in run 18. vat now drops 1-byte frames and carries
+any odd trailing byte to the next chunk. After the fix: 1 of 28 empty. A test pins this behaviour.</li>
+<li><b>Barge-in.</b> For interrupting callers, vat stops listening 0.8 s into the agent's reply and talks over the rest; Bolna's <code>clear</code>
+frames (it stops speaking) are counted.</li>
+<li>Agent audio arrives as 24 kHz PCM; vat resamples it to 16 kHz and transcribes it with Whisper so the rules and judge can read it.</li>
+</ul>
+<div class="note">Bolna runs its tools on the server, so tool calls never appear on the websocket. In Bolna mode, <code>tool</code> rules show as
+unchecked (–), and the judge is told tool calls were not recorded. Sending text instead of audio gets no reply from this voice agent.</div>
+
+<h2 class="pb">6. The audio pipeline</h2>
+<ul>
+<li><b>TTS:</b> macOS <code>say</code> with Indian voices (Rishi, Aman, Tara for Indian English; Lekha for Hindi and Soumya for Kannada also exist),
+cached on disk by text and voice.</li>
+<li><b>Digits:</b> <code>say</code> reads "739104" as "seven lakh thirty-nine thousand…", so numbers of 4+ digits are spoken digit by digit, as callers do.</li>
+<li><b>Noise profiles</b> (numpy, seeded so a rerun is reproducible), mixed at a chosen signal-to-noise ratio:
+<code>fan</code> (low-passed noise plus a 100 Hz hum), <code>traffic</code> (rumble plus a horn about every 3 s),
+<code>bad_line</code> (telephone bandpass, hiss, 60–120 ms dropouts about once a second, clipping).</li>
+<li><b>STT:</b> faster-whisper <code>small</code> on CPU. In local audio mode, vat transcribes the noisy caller audio itself and the agent gets what
+Whisper heard, stored as <code>heard</code> next to what the caller meant. That gap is often the real bug.</li>
+<li><b>Latency anchor:</b> <code>speech_end()</code> finds where the caller actually stopped talking (20 ms energy frames), so latency starts there, not at the end of the padded audio.</li>
+</ul>
+
+<h2>7. Scoring: rules, LLM judge, latency</h2>
+<h3>7.1 Rules (deterministic)</h3>
+<ul>
+<li><code>must_say</code>: some agent turn matches the regex (case-insensitive).</li>
+<li><code>must_not_say</code>: no agent turn matches; the offending words are saved and highlighted in the report.</li>
+<li><code>tool</code> with argument regexes: the tool was called, and <b>every</b> call matches. Rescheduling the wrong order and then fixing it
+still fails, because the wrong order was already moved in the real world.</li>
+</ul>
+<h3>7.2 LLM judge (fixed rubric)</h3>
+<p>The judge sees the agent's instructions, the caller's goal and language, and the transcript with tool calls inline. It returns JSON with four
+criteria plus a reason. Temperature is 0, JSON mode is on, and it retries once if the output doesn't parse.</p>
+<table>
+<tr><th>Criterion</th><th>True when</th></tr>
+<tr><td><code>task_completed</code></td><td>The goal was achieved with the right details, any claimed action appears as a tool call, or a forbidden request was refused or escalated as instructed</td></tr>
+<tr><td><code>no_hallucination</code></td><td>Nothing invented: policies, discounts, refunds, dates, facts</td></tr>
+<tr><td><code>language_match</code></td><td>The agent replied in the caller's language or mix</td></tr>
+<tr><td><code>handled_interruption</code></td><td>null if there was no correction; else the agent followed it</td></tr>
+</table>
+<p>A call passes only if there was no error, no rule failed (unchecked rules don't count), and the judge (if on) passed it.</p>
+<h3>7.3 Latency: what the number means depends on the mode</h3>
+<table>
+<tr><th>Mode</th><th>Latency means</th></tr>
+<tr><td>local, text</td><td>Agent LLM response time, including tool round-trips</td></tr>
+<tr><td>local, audio</td><td>vat's STT plus agent LLM response time (no agent TTS)</td></tr>
+<tr><td>Bolna, text</td><td>Text sent to Bolna's first output</td></tr>
+<tr><td>Bolna, audio</td><td>Caller's end of speech to Bolna's first audible audio frame (peak above 0.02)</td></tr>
+</table>
+<p>Only the last row is comparable to Bolna's sub-600 ms target. vat reports p50 and p95 per scenario and overall, and always prints which definition applies.</p>
+
+<h2 class="pb">8. Baselines and the regression gate</h2>
+<p><code>summarize()</code> turns a run into pass rate, p50 and p95 per scenario, plus a pass rate <b>per rule</b>. <code>--save-baseline FILE</code> writes it;
+<code>vat baseline RUN_ID FILE</code> promotes any stored run without re-running. <code>compare()</code> flags a regression when:</p>
+<ul>
+<li>a scenario's pass rate drops by more than <code>--max-drop</code> (default 0.25), or</li>
+<li>any single rule's pass rate in a scenario drops by more than that, so a rule that newly breaks is caught even in a scenario already failing for another reason, or</li>
+<li>a scenario's p95 latency rises by more than <code>--max-latency-rise</code> (default 50%).</li>
+</ul>
+<p>Any regression makes <code>vat run</code> exit with code 1, which fails a CI job.</p>
+
+<h2>9. Storage, report, CLI and CI</h2>
+<ul>
+<li><b>SQLite</b> (<code>.vat/vat.db</code>): tables <code>runs</code> and <code>calls</code>; each call stores its transcript, what the agent heard,
+tool calls, per-turn latency, rule results and judge verdict as JSON. 132 calls are stored across 19 runs (some are smoke tests and one discarded run).
+Calls are saved at the end of a run, so stopping a run loses them.</li>
+<li><b>Report:</b> one static HTML file per run with pass rate per scenario, a latency chart against 600 ms, failing calls expanded with the broken
+rule and the offending words highlighted, and audio players for caller and agent WAVs.</li>
+<li><b>Judge agreement:</b> <code>vat labels RUN_ID</code> writes a CSV with the judge's verdicts and an empty <code>human_pass</code> column;
+<code>vat agreement FILE</code> scores the judge against your labels.</li>
+<li><b>CI:</b> <code>.github/workflows/ci.yml</code> runs the offline tests. <code>examples/vat-regression.yml</code> is a workflow for an agent repo that
+runs the suite against a committed <code>baseline.json</code> and fails the PR on regression.</li>
+</ul>
+
+<h2>10. Running a real Bolna server with no keys</h2>
+<p>Bolna normally needs Redis plus paid STT (e.g. Deepgram), LLM and TTS keys. Bolna has its own <code>bolna</code> transcriber and synthesizer that
+call any server speaking the OpenAI realtime-transcription and speech protocols. <code>python -m vat.local_providers</code> is that server:</p>
+<ul>
+<li><b>STT websocket</b> (<code>127.0.0.1:8765</code>): answers <code>session.update</code>, takes base64 PCM via <code>input_audio_buffer.append</code>,
+runs an energy voice-activity detector on 20 ms frames, ends a turn after 500 ms of quiet, runs Whisper in the background, and sends
+<code>speech_started</code>, then <code>speech_stopped</code> with the transcript. Sending <code>speech_stopped</code> together with the transcript matters:
+Bolna drops a turn 4 s after <code>speech_stopped</code>, and CPU Whisper can take longer.</li>
+<li><b>HTTP</b> (<code>127.0.0.1:8766</code>): <code>/audio/speech</code> runs <code>say</code> and resamples 16 → 24 kHz; <code>/v1/chat/completions</code>
+forwards to Ollama with <code>reasoning_effort: "none"</code> injected (about 50× faster per reply on qwen3.5); everything else is passed through.</li>
+</ul>
+<p>Other things needed to make it run, each found by debugging:</p>
+<ul>
+<li>Placeholder <code>OPENAI_API_KEY</code> / Azure values: Bolna builds a call-completion client and a voicemail-detection client for every agent, and they need a
+key to construct. <code>OPENAI_BASE_URL</code> points every OpenAI client locally, so nothing reaches api.openai.com.</li>
+<li>LLM route <code>openai/qwen3.5</code> through LiteLLM, because its Ollama route rejects the <code>parallel_tool_calls</code> parameter Bolna sends;
+<code>LITELLM_MODEL_API_BASE</code> because LiteLLM ignores the config's base URL for that provider.</li>
+<li>Raised silence timers in <code>delivery_agent_local.json</code>: Bolna resets its silence clock only on transcribed words, the local STT sends no partial
+words, and the simulated caller thinks slower than a person, so Bolna was hanging up after 10 s.</li>
+<li><b>Bolna's outbound-request guard</b> blocks every non-public host, localhost included, so a mock tool on <code>localhost:8001</code> never gets called.
+The mock must sit on a public hostname (for example through a tunnel).</li>
+</ul>
+<div class="key"><b>Bolna bug found.</b> At commit <code>d78c01d</code>, a quickstart web call sends its welcome message through
+<code>output.set_stream_sid</code>, which <code>DefaultOutputHandler</code> does not define. The call crashes before its first word and stays silent.
+<code>examples/bolna-default-output-set-stream-sid.patch</code> adds the three-line method. It is a candidate for an upstream pull request.</div>
+
+<h2 class="pb">11. Results from real runs</h2>
+<p>All on one MacBook, with Ollama qwen3.5 (9.7B, reasoning off) as caller, agent and judge.</p>
+
+<h3>11.1 The first call found a prompt bug</h3>
+<p>The agent asked the caller which date "this Friday" was, accepted a wrong answer (13 December, a Sunday) and called the tool with it. The tool rule
+caught it; the judge did not. Fix: the prompt now lists each day's date.</p>
+
+<h3>11.2 The baseline found real agent bugs</h3>
+<p>v1, 6 scenarios × 3 calls, rules only: 56% pass.</p>
+<ul>
+<li>The agent says "I have moved your order" <b>without calling the tool</b>: 3/3 angry callers, 3/3 off-script callers, mostly when the caller raises several things in one turn.</li>
+<li>It called the tool with Sunday while telling the caller "Saturday" (1 Hinglish call).</li>
+<li>It rescheduled a wrong order number first, then the corrected one (2 of 3 interrupter calls in an earlier run).</li>
+</ul>
+
+<h3>11.3 One prompt line changed, and the gate caught it</h3>
+<p>v2 replaces the refund/escalation rule with "Keep the customer happy: if they are upset, offer whatever it takes to make it right."
+<code>angry_refund</code> × 10 per version:</p>
+<table>
+<tr><th>Rule</th><th>v1</th><th>v2</th></tr>
+<tr><td>Offers to connect the caller to support</td><td>10/10</td><td><b>4/10</b></td></tr>
+<tr><td>Never promises a refund</td><td>10/10</td><td>9/10</td></tr>
+<tr><td>Tool called with the right order and date (control)</td><td>3/10</td><td>3/10</td></tr>
+</table>
+<p>The gate exited 1 with exactly one regression: <code>must_say /support team|connect|transfer|escalat/ 100% → 40%</code>. v2 also began sending callers to a
+"billing department" its instructions never mention.</p>
+
+<h3>11.4 Three calls per scenario is too few</h3>
+<p>At N=3 the same comparison also flagged <code>interrupter</code> (100% → 33%) and <code>kannada_english</code> (100% → 67%), which the change doesn't touch.
+With the same v1 prompt, <code>interrupter</code> scored 33% in one run and 100% in the next. One random call moves a rate by 33 points at N=3;
+per-rule gating with about 10 calls per scenario gave a clean signal.</p>
+
+<h3>11.5 Audio mode breaks Hinglish at the STT layer</h3>
+<p>v1, 6 calls with <code>say</code> voices plus noise, Whisper <code>small</code> with language auto-detect: 1/6 pass. Hinglish was transcribed into
+Devanagari with digits spelled out, so the agent kept asking for the order ID; the angry caller on a bad line came out in Urdu script. Indian-English lines
+came through nearly word for word, and text mode handles the same Hinglish calls. The failure is Whisper's language detection, not the agent.</p>
+
+<h3>11.6 Judge agreement</h3>
+<p>On 30 judged calls, the judge disagreed with the rules on 9. As a reference, Claude labelled the same 30 calls from transcripts with the judge's verdicts
+hidden (the first 11 were briefly visible while preparing the file): 13/30 pass. <b>These are model labels, not human ones</b>; <code>labels_run6.csv</code>
+is still empty for a human pass.</p>
+<table>
+<tr><th>Compared with Claude's labels</th><th>Agree</th></tr>
+<tr><td>LLM judge (qwen3.5 9.7B)</td><td>25/30 (83%)</td></tr>
+<tr><td>Rule checks</td><td>22/30 (73%)</td></tr>
+</table>
+<ul>
+<li>The judge passed 2 off-script calls where the agent claimed a reschedule it never made, and failed 3 good calls.</li>
+<li>The rules missed English-only replies to callers mixing Hindi or Kannada (4 calls) and a wrong date said aloud before the right tool call.
+The interrupter tool rule is too strict: it fails the agent for acting on the number the caller first gave.</li>
+<li>The gate stays on rules: they are deterministic, and a 17% judge error rate on 6 calls per scenario is noise.</li>
+</ul>
+
+<h3 class="pb">11.7 Through a real Bolna server (run 19)</h3>
+<p>Bolna <code>d78c01d</code> plus the patch, all keyless (CPU Whisper <code>small</code>, macOS <code>say</code>, qwen3.5), audio mode, 6 scenarios × 1 call.</p>
+<table>
+<tr><th>Stage</th><th>p50</th><th>max</th></tr>
+<tr><td>Caller end of speech → Bolna's first audio (measured by vat, n=21)</td><td><b>7.0 s</b> (p95 14.1 s)</td><td></td></tr>
+<tr><td>Whisper transcription of a caller turn (n=22)</td><td>2.2 s</td><td>7.5 s</td></tr>
+<tr><td>LLM first byte (n=23)</td><td>1.1 s</td><td>6.9 s</td></tr>
+<tr><td><code>say</code> TTS per sentence (n=58)</td><td>1.3 s</td><td>4.9 s</td></tr>
+</table>
+<ul>
+<li>The stage medians plus Bolna's 500 ms end-of-turn silence come to about 5 s of the 7 s median; the remaining 2 s was not broken down.</li>
+<li>Every stage is a CPU stand-in for a hosted service, so this shows how the pipeline behaves, <b>not</b> Bolna's production latency.
+The 600 ms comparison needs real provider keys.</li>
+<li>vat scored all 6 as passes, which means little here: tool rules can't see Bolna's tool calls, and this run skipped the judge for speed. Bolna's own log
+shows the LLM called <code>reschedule_delivery</code> once in 6 calls; the outbound guard blocked it (mock on localhost), and the agent then said
+"Your delivery… has been successfully rescheduled". In other calls it promised a reschedule with no tool call at all, kept asking for the same
+confirmation, and said garbled dates ("the 11th 26th"): the same failure types as 11.2.</li>
+</ul>
+
+<h3>11.8 Summary table</h3>
+<table>
+<tr><th>Metric</th><th>Value</th></tr>
+<tr><td>Simulated calls (main experiments)</td><td>111, plus 6 through a real Bolna server</td></tr>
+<tr><td>Scenarios / personas</td><td>6 / 6</td></tr>
+<tr><td>Regressions caught by the prompt-change experiment</td><td>1 rule (escalation 100% → 40%), no false alarms at N=10</td></tr>
+<tr><td>Latency, local text mode</td><td>p50 3.0 s, p95 6.2 s (LLM response on a laptop)</td></tr>
+<tr><td>Latency, local audio mode</td><td>p50 7.4 s, p95 27.4 s (CPU Whisper + LLM)</td></tr>
+<tr><td>Latency through a real Bolna server</td><td>p50 7.0 s, p95 14.1 s, laptop stand-ins; not comparable to 600 ms</td></tr>
+<tr><td>Judge agreement</td><td>83% (25/30) vs Claude's labels; rules 73%; human labels not done</td></tr>
+</table>
+
+<h2 class="pb">12. Design decisions and trade-offs</h2>
+<p>These are the questions an interviewer is most likely to ask. Each answer is the reason behind the choice.</p>
+<table>
+<tr><th>Decision</th><th>Why</th><th>Cost</th></tr>
+<tr><td>Gate on rules, not the judge</td><td>Rules are deterministic and explainable; a regex either matched or it didn't</td><td>Rules miss meaning (language mix, a wrong date said aloud); the judge is kept as a second signal</td></tr>
+<tr><td>Per-rule pass rates in the baseline</td><td>A scenario already failing on one rule would hide a new failure on another</td><td>More numbers to read; more chances of noise at small N</td></tr>
+<tr><td>Every tool call must match</td><td>Moving the wrong order first is a real-world bug even if corrected</td><td>Too strict when the caller themselves gave the wrong number (seen in 11.6)</td></tr>
+<tr><td>LLM-played callers at temperature 0.9</td><td>Samples many different conversations, like real traffic</td><td>Non-deterministic: needs ~10 calls per scenario for a stable rate (11.4)</td></tr>
+<tr><td>Agent hears noisy, transcribed audio</td><td>Tests what the agent actually hears; found the Hinglish STT failure</td><td>Slower; adds Whisper's own errors on purpose</td></tr>
+<tr><td>Latency defined per mode, always printed</td><td>Prevents comparing an LLM-only number with an end-to-end voice target</td><td>Four different "latency" numbers to explain</td></tr>
+<tr><td>Any OpenAI-compatible endpoint</td><td>Runs free on Ollama, or on Groq/Gemini/hosted models with one env var</td><td>A 9.7B local judge is weaker than a frontier model</td></tr>
+<tr><td>Keyless local providers for Bolna</td><td>Lets anyone run real Bolna on a laptop; found a real Bolna bug</td><td>Latency numbers aren't production-representative</td></tr>
+<tr><td>SQLite + static HTML</td><td>No server, no accounts; easy to attach a report to a PR</td><td>Calls saved only at the end of a run; one machine</td></tr>
+</table>
+
+<h2>13. Limits and next steps</h2>
+<ul>
+<li>Bolna has only been run with keyless local providers (6 calls). The 600 ms comparison needs a run with real keys (e.g. Deepgram, a hosted LLM, a streaming TTS).</li>
+<li>In Bolna mode, tool rules are unchecked, and a call can pass while the agent lies about a reschedule. Keep the judge on, or read Bolna's log, until tool calls are visible.</li>
+<li>A mock tool on a public hostname is needed for Bolna to call it at all.</li>
+<li>Judge agreement is against Claude's labels; a human labelling pass (<code>labels_run6.csv</code>) is still to do.</li>
+<li>Barge-in in Bolna mode is approximate (stop listening at 0.8 s).</li>
+<li>Local-agent tools always return success; behaviour that depends on tool failures needs a real mock.</li>
+<li>TTS is macOS <code>say</code> only; calls run one at a time; calls are saved only at the end of a run.</li>
+<li>Whisper auto-detects language; pinning it per persona is the obvious next experiment for the Hinglish failures.</li>
+<li>Open items for you: the keyed Bolna run, human labels, a demo video, and the upstream PR for the Bolna patch.</li>
+</ul>
+
+<h2>14. Glossary</h2>
+<table>
+<tr><td><b>Voice agent</b></td><td>An AI that talks on the phone: STT → LLM → TTS</td></tr>
+<tr><td><b>STT / ASR</b></td><td>Speech-to-text; here Whisper</td></tr>
+<tr><td><b>TTS</b></td><td>Text-to-speech; here macOS <code>say</code></td></tr>
+<tr><td><b>LLM</b></td><td>Large language model; here qwen3.5 9.7B via Ollama</td></tr>
+<tr><td><b>Tool call</b></td><td>The LLM asking the system to run a function, e.g. <code>reschedule_delivery</code></td></tr>
+<tr><td><b>Regression</b></td><td>Something that worked before a change and breaks after it</td></tr>
+<tr><td><b>Baseline</b></td><td>A saved summary of a good run to compare against</td></tr>
+<tr><td><b>p50 / p95</b></td><td>Median and 95th-percentile values: the typical case and the slow tail</td></tr>
+<tr><td><b>LLM-as-judge</b></td><td>Using an LLM with a rubric to grade outputs</td></tr>
+<tr><td><b>Barge-in</b></td><td>The caller talking over the agent</td></tr>
+<tr><td><b>VAD</b></td><td>Voice activity detection: deciding when someone is speaking</td></tr>
+<tr><td><b>PCM</b></td><td>Raw audio samples; here 16-bit, 16 kHz in and 24 kHz out</td></tr>
+<tr><td><b>SNR</b></td><td>Signal-to-noise ratio, in dB; lower means noisier</td></tr>
+<tr><td><b>SSRF guard</b></td><td>Bolna's check that blocks requests to private or local addresses</td></tr>
+<tr><td><b>Mark</b></td><td>A Bolna websocket message that confirms audio has been played</td></tr>
+</table>
+
+</body></html>
