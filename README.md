@@ -10,6 +10,8 @@ vat run scenarios/ --agent examples/delivery_agent.json --runs 3 --save-baseline
 vat run scenarios/ --agent examples/delivery_agent_v2.json --runs 3 --baseline baseline.json   # exit 1 on regression
 ```
 
+Docs: [Architecture](docs/ARCHITECTURE.md) · [Flow of one call](docs/FLOW.md) · [Decisions](docs/DECISIONS.md) · [Bugs](docs/BUGS.md) · [Handover](docs/HANDOVER.md)
+
 ## How a test call works
 
 1. **Scenario (YAML)**: a caller persona (language mix, mood, TTS voice, noise), a goal, behaviours (interrupts, wrong number first, off-script questions) and pass rules.
