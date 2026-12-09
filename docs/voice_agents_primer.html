@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Voice agents: a primer before learning vat</title>
+<style>
+@page { size: A4; margin: 18mm 17mm; }
+body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 11pt; line-height: 1.55; color: #1f2328; }
+h1 { font-size: 24pt; margin: 0 0 2px; }
+h2 { font-size: 15pt; margin: 24px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0b7285; break-after: avoid; }
+p, li { margin: 4px 0; }
+code { font-family: Menlo, monospace; font-size: 9.5pt; background: #f1f3f5; padding: 1px 4px; border-radius: 3px; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 10pt; break-inside: avoid; }
+td, th { border: 1px solid #d0d7de; padding: 5px 7px; text-align: left; vertical-align: top; }
+th { background: #f1f3f5; }
+.sub { color: #57606a; margin-bottom: 14px; }
+.vat { background: #e3fafc; border-left: 4px solid #0b7285; padding: 7px 11px; margin: 8px 0; break-inside: avoid; }
+.q { background: #fff9db; border-left: 4px solid #f59f00; padding: 7px 11px; margin: 8px 0; break-inside: avoid; }
+.pipe { display: flex; gap: 6px; align-items: center; margin: 10px 0; font-size: 10pt; flex-wrap: wrap; }
+.pipe div { border: 1.5px solid #0b7285; border-radius: 6px; padding: 6px 9px; background: #f3fbfc; text-align: center; }
+.pipe span { color: #0b7285; font-weight: 700; }
+.pb { break-before: page; }
+</style></head><body>
+
+<h1>Voice agents: the primer</h1>
+<div class="sub">Everything you need to know before learning vat, in about 45 minutes of reading. Each idea ends with where it shows up in vat (blue boxes) and a question to test yourself (yellow boxes).</div>
+
+<h2>1. What a voice agent is</h2>
+<p>A voice agent is software that holds a phone or web conversation by itself. Under the hood it's a loop of three AI models taking turns:</p>
+<div class="pipe">
+<div>🎤 Caller speaks</div><span>→</span>
+<div><b>STT</b><br><small>speech-to-text</small></div><span>→</span>
+<div><b>LLM</b><br><small>decides what to say / do</small></div><span>→</span>
+<div><b>TTS</b><br><small>text-to-speech</small></div><span>→</span>
+<div>🔊 Caller hears reply</div>
+</div>
+<ul>
+<li><b>STT</b> (also called ASR, automatic speech recognition) turns audio into text. Examples: Deepgram, Whisper, Google, Sarvam (Indian languages).</li>
+<li><b>LLM</b> reads the conversation so far plus a <b>system prompt</b> (the agent's instructions) and writes the next reply. It can also call <b>tools</b> (section 4).</li>
+<li><b>TTS</b> turns the reply into audio. Examples: ElevenLabs, Azure, Cartesia, Sarvam.</li>
+</ul>
+<p>Around this loop sits the <b>orchestration</b> layer: it carries audio in and out (a phone line or a websocket), decides when the caller has finished talking, handles interruptions, and runs tools. <b>That orchestration layer is what Bolna is.</b> Bolna lets you pick STT, LLM and TTS providers in a JSON <b>agent config</b> and handles the rest.</p>
+<p>The alternative design is a <b>speech-to-speech</b> model: one model that hears audio and speaks audio directly. It can be faster but gives less control over each step. Many production agents still use the three-step pipeline because each part can be swapped and tuned.</p>
+<div class="vat"><b>In vat:</b> the agent under test is a Bolna agent config (<code>examples/delivery_agent.json</code>). In Bolna mode, Bolna's real pipeline answers; in local mode vat runs only the LLM part directly.</div>
+<div class="q"><b>Test yourself:</b> Name the three models in the loop and one thing that can go wrong in each.</div>
+
+<h2>2. Audio basics (just enough)</h2>
+<ul>
+<li><b>Audio is numbers.</b> A microphone measures air pressure thousands of times per second. Each measurement is a <b>sample</b>.</li>
+<li><b>Sample rate</b>: samples per second. Phone lines use 8 kHz; web calls often 16 kHz; TTS often outputs 22–24 kHz. Higher means clearer but more data.</li>
+<li><b>PCM</b>: raw, uncompressed samples. "16-bit PCM" means each sample is 2 bytes. Lose one byte and every later sample is read wrong, so speech turns into noise.</li>
+<li><b>Frames / chunks</b>: audio is streamed in small pieces, typically 20 ms each.</li>
+<li><b>SNR</b> (signal-to-noise ratio, in dB): how much louder the voice is than the background. Lower is noisier.</li>
+<li><b>Narrowband</b>: phone lines carry roughly 300–3,400 Hz, which is why phone voices sound thin and STT struggles more.</li>
+</ul>
+<div class="vat"><b>In vat:</b> caller audio is 16 kHz 16-bit PCM sent in 20 ms chunks; Bolna replies at 24 kHz. The worst bug found (B2 in <code>docs/BUGS.md</code>) was exactly the lost-byte problem: Bolna's 1-byte end marker shifted every sample. The <code>bad_line</code> noise profile simulates a narrowband phone line.</div>
+<div class="q"><b>Test yourself:</b> Why does losing a single byte of 16-bit audio ruin everything after it?</div>
+
+<h2>3. Turn-taking: the hardest part of voice</h2>
+<p>In a chat app, pressing Enter says "I'm done". On a call nobody presses Enter. The agent must guess when you've finished.</p>
+<ul>
+<li><b>VAD</b> (voice activity detection): decides, frame by frame, whether someone is speaking. Simple VAD uses loudness; better VAD uses a small model (e.g. Silero VAD).</li>
+<li><b>Endpointing</b>: deciding the turn is over, usually after a few hundred milliseconds of silence. Too short and the agent cuts people off; too long and it feels slow. Smarter systems also look at the words ("my order number is…" is clearly unfinished).</li>
+<li><b>Barge-in</b>: the caller talks over the agent. A good agent stops speaking and listens. In Bolna this shows up as a <code>clear</code> message (stop playing audio).</li>
+<li><b>Interim (partial) transcripts</b>: streaming STT sends guesses while you're still talking, then a final transcript. Systems use them to know you're still there and to start work early.</li>
+<li><b>Silence handling</b>: if the caller goes quiet, the agent asks "are you still there?" and eventually hangs up.</li>
+</ul>
+<div class="vat"><b>In vat:</b> the local STT server ends a turn after 500 ms of quiet (endpointing). The interrupter scenario tests self-correction and barge-in. Bug B6: Bolna hung up after 10 s because it resets its silence clock only on transcribed words, and the local STT sent no interim words.</div>
+<div class="q"><b>Test yourself:</b> What goes wrong if endpointing silence is 200 ms? What about 2 seconds?</div>
+
+<h2 class="pb">4. Tool calling: how an agent does things</h2>
+<p>An LLM only produces text. To actually reschedule a delivery it needs <b>tool calling</b> (also called function calling):</p>
+<ol>
+<li>The developer describes each tool to the LLM: a name, what it does, and its parameters as a JSON schema, e.g. <code>reschedule_delivery(order_id, date)</code>.</li>
+<li>When the LLM decides to act, it outputs a structured request instead of a sentence: <code>{"name": "reschedule_delivery", "arguments": {"order_id": "902184", "date": "2026-12-08"}}</code>.</li>
+<li>The system runs the real function (for example an HTTP call to the shop's API) and gives the result back to the LLM.</li>
+<li>The LLM tells the caller what happened.</li>
+</ol>
+<p>The classic failure: the LLM <b>says</b> "I've rescheduled your order" without making the tool call. Nothing happened in the real world, but the caller believes it did. This is a kind of <b>hallucination</b>.</p>
+<div class="vat"><b>In vat:</b> <code>tool</code> rules check the tool was called with the right arguments, and the judge checks that every claimed action appears as a tool call. vat's biggest finding was this exact failure: reschedules claimed without a tool call in 6 of 6 angry and off-script calls, and a transfer claimed with no transfer tool in run 20.</div>
+<div class="q"><b>Test yourself:</b> Why can't you catch "claimed but didn't do it" by reading only what the agent said?</div>
+
+<h2>5. Latency: why milliseconds matter</h2>
+<p>In human conversation the gap between turns is short, a fraction of a second. Long pauses make callers think the line dropped or start talking again. That's why voice platforms aim for well under a second from the caller's end of speech to the agent's first sound. Bolna talks about a sub-600 ms target.</p>
+<p>Every stage adds time: the endpointing silence (waiting to be sure you stopped), the STT's final transcript, the LLM's time to first token, the TTS's time to first audio, and network hops. Added up one after another, they easily pass 600 ms. The trick is to overlap them:</p>
+<ul>
+<li><b>Streaming</b>: each stage starts on partial input. The LLM streams tokens; TTS starts speaking the first sentence while the LLM is still writing the second.</li>
+<li><b>Measure p95, not just the average.</b> p50 (median) is the typical turn; p95 is the slow tail, the 1 turn in 20 that feels broken. Users remember the slow ones.</li>
+</ul>
+<div class="vat"><b>In vat:</b> latency is measured from the caller's end of speech to the agent's first audible audio, reported as p50 and p95. Through Bolna on a laptop it was 7.0 s p50, because each stage was a slow CPU stand-in (Whisper 2.2 s, LLM 1.1 s, TTS 1.3 s per sentence). That shows where the time goes, not Bolna's real speed.</div>
+<div class="q"><b>Test yourself:</b> Why is the laptop's 7 s not evidence that Bolna misses its 600 ms target?</div>
+
+<h2 class="pb">6. India-specific challenges</h2>
+<ul>
+<li><b>Code-mixing</b>: callers switch languages mid-sentence: Hinglish ("mera order kal deliver karo"), Kannada-English, Tamil-English. Many STT models handle a single language better than a mix.</li>
+<li><b>Script confusion</b>: STT may write Hinglish in Devanagari, or misdetect the language entirely. Pinning the language instead of auto-detecting often helps.</li>
+<li><b>Numbers</b>: Indian numbering (lakh, crore), and callers reading IDs digit by digit, sometimes in different languages.</li>
+<li><b>Accents and noise</b>: traffic, crowded homes, fans, weak mobile networks.</li>
+<li><b>Replying in the right language</b>: answer a Hinglish caller in Hinglish, not formal English.</li>
+</ul>
+<p>This is a big part of why India-focused platforms like Bolna exist.</p>
+<div class="vat"><b>In vat:</b> four of the six scenarios target these problems (Hinglish with traffic, Kannada-English with a fan, angry on a bad line, digit-by-digit order IDs). Result 5: Whisper turned Hinglish into Devanagari and an angry caller into Urdu script. The agent was fine; its ears weren't.</div>
+<div class="q"><b>Test yourself:</b> If a Hinglish call fails, how would you tell whether STT or the LLM caused it? (Hint: vat stores what the agent <i>heard</i>.)</div>
+
+<h2>7. Testing and evaluating voice agents</h2>
+<p>Why ordinary software tests aren't enough:</p>
+<ul>
+<li><b>Non-determinism</b>: the same input can give different replies, so you test <b>rates</b> over many calls ("passes 9 of 10"), not single outcomes.</li>
+<li><b>Conversations, not functions</b>: bugs appear on turn 4 after the caller changes their mind.</li>
+<li><b>Audio matters</b>: a prompt that works in text can fail once noise and STT errors come in.</li>
+</ul>
+<table>
+<tr><th>Technique</th><th>What it is</th><th>Strength / weakness</th></tr>
+<tr><td><b>Simulated callers</b></td><td>An LLM plays a customer persona with a goal</td><td>Scales to hundreds of calls / less surprising than real people</td></tr>
+<tr><td><b>Rule checks</b></td><td>Regexes and tool-argument checks</td><td>Deterministic and explainable / blind to meaning</td></tr>
+<tr><td><b>LLM-as-judge</b></td><td>A second LLM grades the transcript with a rubric</td><td>Catches meaning / makes its own mistakes; must be checked against human labels</td></tr>
+<tr><td><b>Regression testing</b></td><td>Compare a change against a saved baseline</td><td>Catches "it got worse" / needs enough calls to beat randomness</td></tr>
+<tr><td><b>Human review</b></td><td>People listen to or read sample calls</td><td>The ground truth / slow and expensive</td></tr>
+</table>
+<p><b>Judge agreement</b>: label some calls yourself, then measure how often the judge matches you. <b>Sample size</b>: with 3 calls, one random failure moves a pass rate by 33 points.</p>
+<div class="vat"><b>In vat:</b> all five: simulated Indian callers, rules, an LLM judge, baselines with a regression gate, and a labelling workflow (<code>vat labels</code>, <code>vat agreement</code>). The judge agreed with careful labels 83% of the time, so the gate uses rules.</div>
+<div class="q"><b>Test yourself:</b> Why does vat use both rules and a judge instead of picking one?</div>
+
+<h2 class="pb">8. Words you'll hear in the interview</h2>
+<table>
+<tr><th>Term</th><th>Meaning</th></tr>
+<tr><td>Agent config</td><td>Bolna's JSON describing an agent: prompt, providers, tools, timers</td></tr>
+<tr><td>System prompt</td><td>The instructions given to the LLM before the conversation</td></tr>
+<tr><td>Transcriber / synthesizer</td><td>Bolna's names for STT / TTS</td></tr>
+<tr><td>Telephony</td><td>Connecting to real phone numbers through a provider such as Twilio, Plivo or Exotel</td></tr>
+<tr><td>Websocket</td><td>A two-way connection that stays open, used to stream audio both ways</td></tr>
+<tr><td>Streaming</td><td>Processing data piece by piece as it arrives</td></tr>
+<tr><td>TTFT / TTFB</td><td>Time to first token / first byte: how fast a model starts responding</td></tr>
+<tr><td>Endpointing</td><td>Deciding the speaker has finished their turn</td></tr>
+<tr><td>Barge-in</td><td>The caller interrupting the agent</td></tr>
+<tr><td>Hallucination</td><td>The model stating something false or claiming an action it didn't take</td></tr>
+<tr><td>Guardrails</td><td>Rules that stop an agent saying or doing forbidden things (e.g. promising refunds)</td></tr>
+<tr><td>Escalation / handoff</td><td>Transferring the caller to a human</td></tr>
+<tr><td>Regression</td><td>Something that worked before a change and broke after it</td></tr>
+<tr><td>p50 / p95</td><td>Median / 95th-percentile: typical and slow-tail values</td></tr>
+<tr><td>WER</td><td>Word error rate: the standard STT accuracy measure</td></tr>
+<tr><td>SSRF guard</td><td>A security check blocking requests to private or local addresses; it blocked vat's localhost mock tool</td></tr>
+</table>
+
+<h2>9. What a Solutions Engineer at Bolna does with all this</h2>
+<p>A Solutions Engineer sits between the product and customers. Typical work, and how vat relates:</p>
+<ul>
+<li><b>Builds and tunes agents for customers</b> (prompts, providers, tools). <i>vat checks those changes don't break anything.</i></li>
+<li><b>Debugs customer problems</b> ("it cut me off", "it didn't understand Tamil"). <i>vat's audio mode, noise profiles and transcripts are a debugging kit for that.</i></li>
+<li><b>Explains trade-offs</b> (faster vs better voice, cost vs accuracy). <i>vat measures them per stage.</i></li>
+<li><b>Feeds problems back to engineering.</b> <i>You found and patched a real Bolna bug.</i></li>
+</ul>
+<div class="q"><b>Practice answer:</b> "Tell me about a project." Cover: what vat solves in one sentence, one surprising finding (the agent claiming actions it never took), one hard technical problem (the 1-byte audio bug), and one honest limit (laptop latency; AI-written code that you directed).</div>
+
+<h2>10. Where to go next</h2>
+<ul>
+<li><b>Bolna's source:</b> <code>github.com/bolna-ai/bolna</code>. Read the README and one agent config example, and compare it with <code>examples/delivery_agent.json</code>.</li>
+<li><b>Your project docs, in order:</b> <code>docs/HANDOVER.md</code> → <code>ARCHITECTURE.md</code> → <code>FLOW.md</code> → <code>DECISIONS.md</code>.</li>
+<li><b>Watch a call live</b> while reading FLOW.md, then change one line of the agent's prompt and see what vat catches.</li>
+<li><b>Videos, if you want them:</b> search YouTube for "voice AI agent latency", "voice activity detection explained" and "LLM function calling explained", and pick recent ones; the field moves fast.</li>
+</ul>
+
+</body></html>
