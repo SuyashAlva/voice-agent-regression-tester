@@ -4,7 +4,7 @@ Where things stand, so the next session (yours or an AI's) doesn't start from ze
 
 ## Current state (8 December 2026)
 
-- **Code:** works. 10 offline tests pass (`.venv/bin/python -m pytest -q`). Committed on `main`, 2 commits plus the docs. **Not pushed:** there's no GitHub remote yet, and the `gh` CLI isn't installed.
+- **Code:** works. 10 offline tests pass (`.venv/bin/python -m pytest -q`). Pushed to the public repo https://github.com/SuyashAlva/voice-agent-regression-tester (`main`). The CLI command is still `vat`.
 - **Model:** Ollama `qwen3.5` (7.6 GB), re-downloaded on 8 December after it had gone missing. Without it no live run works.
 - **Last runs:** run 20 (angry caller, failed by the judge), runs 21 and 22 (interrupter), both text mode, local agent.
 - **Data:** 135 calls in `.vat/vat.db`; reports in `.vat/runs/`. Neither is committed (they're in `.gitignore`), so they exist only on this machine.
@@ -28,7 +28,6 @@ The Bolna setup (Redis, the patched Bolna checkout, `vat.local_providers`, uvico
 | Hand-label the 30 calls in `labels_run6.csv`, then `vat agreement labels_run6.csv` | you | Until then, the 83% figure is against Claude's labels |
 | Bolna run with real provider keys | you | The only way to compare with the 600 ms target |
 | Pull request to bolna-ai/bolna with the `set_stream_sid` patch | you | B1 in BUGS.md |
-| Push to GitHub | you | Decide public or private; install `gh` or create the repo on github.com |
 | Mock tool on a public host for Bolna runs | either | B11 |
 | Save each call as it finishes | either | B12 |
 | Pin Whisper's language per persona | either | Next experiment for the Hinglish STT failures |
